@@ -1,0 +1,32 @@
+Persian Books-OCR V0.0.1 - Windows x64
+
+Requires Windows 10/11 x64, Windows PowerShell 5.1, Windows Script Host and a
+modern browser (Edge/Chrome recommended). Node.js, all app dependencies and
+Persian/English OCR models are bundled. No internet connection is required
+for installation or normal OCR. Camera capture needs a camera and browser
+permission. Managed Windows policies may restrict scripts or camera access.
+
+Install for the current user; administrator access is not required. Start
+Persian Books-OCR from the Start menu. It opens http://127.0.0.1:3001 in your
+default browser. The notification-area icon can reopen or quit the app.
+Closing the browser does not stop the background app. Save your edits and
+wait for OCR/uploads before quitting, upgrading or uninstalling.
+
+Saved OCR records/images:
+  %LOCALAPPDATA%\PersianBooksInvoices\data
+Application logs:
+  %LOCALAPPDATA%\PersianBooksInvoices\logs
+Excel files remain in the folders you choose.
+
+Uninstallation removes application files, NOT your records, images, logs or
+workbooks. Back up your data and workbooks together. Never expose port 3001
+to other computers. This app is local-only, not a multi-user web service.
+
+V0.0.1 is an early release. OCR is fallible: review all fields before saving.
+Only plain value-only .xlsx workbooks are supported. Keep an original copy.
+No publisher code-signing certificate is configured; Windows SmartScreen may
+warn about an unknown publisher. Verify the official download and SHA-256.
+Do not disable Windows security protections.
+
+The application is not open source. Third-party components retain their own
+licenses; read LICENSE, THIRD-PARTY-NOTICES.md and the licenses directory.

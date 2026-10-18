@@ -1,0 +1,37 @@
+{
+  "name": "persian-books-ocr",
+  "version": "0.0.1",
+  "description": "Local Persian book image OCR, persistent projects and Excel workbooks",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aramoj/Persian-Books-OCR.git"
+  },
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.js",
+    "setup:ocr": "node scripts/setup-ocr.js",
+    "build:installer": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\build-installer.ps1",
+    "verify:sample": "node scripts/verify-sample.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ejs": "^3.1.10",
+    "multer": "^2.4.0",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.1",
+    "sharp": "^0.35.5",
+    "tesseract.js": "^6.0.1"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "^11.1.1"
+    }
+  }
+}

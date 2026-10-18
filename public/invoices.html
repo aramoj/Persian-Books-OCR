@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Persian Books-OCR</title>
+  <link rel="stylesheet" href="/css/invoices.css">
+  <script src="/js/invoices.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><h1>Persian Books-OCR <small id="appVersion"></small></h1><p>Local Persian book OCR &amp; Excel workbooks</p></div>
+    <span id="engine">Checking OCR engine…</span>
+  </header>
+  <main>
+    <div id="message" role="status" aria-live="polite" hidden></div>
+    <nav aria-label="Workbooks">
+      <button id="showNew">New workbook</button>
+      <button id="showOpen">Open existing workbook</button>
+    </nav>
+    <section id="newWorkbook">
+      <h2>New workbook</h2>
+      <form id="newForm">
+        <label for="workbookName">Workbook name</label>
+        <input id="workbookName" name="fileName" required value="Persian Books-OCR.xlsx">
+        <label for="folderPath">Workbook folder (Windows or UNC address)</label>
+        <div class="path-bar">
+          <input id="folderPath" name="folder" required placeholder="C:\Users\your-name\Documents">
+          <button id="browseFolder" type="button">Browse folders…</button>
+        </div>
+        <p>New workbooks use your right-to-left INVOICE template, with its Persian headers and formatting but no example books. The folder must already exist; existing files are never overwritten.</p>
+        <button type="submit" class="primary">Create workbook</button>
+      </form>
+      <p id="dataLocation" class="muted"></p>
+    </section>
+    <section id="openWorkbook" hidden>
+      <h2>Open existing workbook</h2>
+      <form id="inspectForm">
+        <label for="openPath">Workbook name or full .xlsx path</label>
+        <div class="path-bar">
+          <input id="openPath" name="path" type="search" required placeholder="Search saved workbooks or enter C:\Books\Books.xlsx">
+          <button id="browseWorkbook" type="button">Browse workbooks…</button>
+          <button type="submit" class="primary">Open workbook</button>
+        </div>
+        <details>
+          <summary>Import options for other workbooks</summary>
+          <label>Header row<input name="headerRow" type="number" min="1" max="100" value="1" required></label>
+          <p>Close Excel first. Only plain value-only .xlsx workbooks are supported. Macros, charts, pivots and other advanced features are outside scope. A backup is made before updating.</p>
+        </details>
+      </form>
+      <h3>Saved workbooks</h3>
+      <p class="muted">Search by name or address above. Reopening restores saved images, OCR text and edits, including workbooks not yet written to Excel.</p>
+      <div id="workbookList"></div>
+      <form id="mappingForm" hidden>
+        <h3>Map workbook columns</h3>
+        <label>Worksheet<select id="sheet"></select></label>
+        <p>Map each desired field to a different column. Title is required. Unmapped columns are left unchanged; unmapped fields remain in the saved OCR data only. Check the preselected app-generated headers.</p>
+        <div id="mapping" class="fields"></div>
+        <label class="check"><input id="plainWorkbook" type="checkbox" required>I confirm this is a plain value-only workbook and have reviewed the column mapping.</label>
+        <button type="submit" class="primary">Open mapped workbook</button>
+      </form>
+    </section>
+    <section id="workspace" hidden>
+      <div class="section-heading">
+        <div><h2 id="workbookNameHeading"></h2><p id="workbookPath"></p></div>
+        <div class="actions">
+          <button id="saveDraft">Save edits</button>
+          <button id="saveExcel">Save Excel</button>
+          <button id="saveClose">Save &amp; close workbook</button>
+        </div>
+      </div>
+      <p id="saveState" class="muted"></p>
+      <div class="workspace-tabs" role="tablist" aria-label="Workbook views">
+        <button id="ocrTab" role="tab" aria-selected="true" aria-controls="ocrPanel">OCR queue <span id="queueBadge" class="badge">0</span></button>
+        <button id="resultsTab" role="tab" aria-selected="false" aria-controls="resultsPanel">Book table <span id="resultsBadge" class="badge">0</span></button>
+      </div>
+      <div id="ocrPanel" role="tabpanel" aria-labelledby="ocrTab">
+        <h3>Add book photos</h3>
+        <label class="check"><input type="checkbox" id="groupImages">The next selected/dropped photos are pages of the same book (one record)</label>
+        <div id="dropZone" tabindex="0" role="button" aria-label="Choose images or drag and drop images here">
+          <strong>Drag &amp; drop images here</strong><span>or choose multiple JPG, PNG or WebP files — automatically added to the OCR queue</span>
+          <button id="chooseFiles" type="button">Choose files</button>
+        </div>
+        <input id="imageFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+        <p><button id="openCamera" type="button">Use camera</button></p>
+        <p class="muted">Capture a book page directly with your camera. Each photo is saved as a separate image and book record in the OCR queue.</p>
+        <p class="muted">Up to 20 images per selection, 20 MB and 40 megapixels each. For one book per photo, leave grouping unchecked. Set grouping before choosing files.</p>
+        <ul id="imageQueue"></ul>
+        <button id="process" class="primary">Process OCR queue</button>
+        <div id="progressArea" hidden>
+          <label for="progress">OCR progress</label><progress id="progress" max="100" value="0"></progress>
+          <p id="progressText" aria-live="polite"></p>
+        </div>
+      </div>
+      <div id="resultsPanel" role="tabpanel" aria-labelledby="resultsTab" hidden>
+        <div class="section-heading"><h3 id="recordCount">Book records</h3><span>Edit cells, then save. Links open in a new tab/window.</span></div>
+        <p class="muted">Publication year is Solar Hijri, separate from printing year. The template’s سال چاپ uses printing year when available, otherwise publication year. Price is in Rials (explicit Toman prices × 10). Missing or uncertain names, page counts and prices need review. More fields preserves the original author and price text.</p>
+        <div class="table-scroll">
+          <table id="bookTable">
+            <thead><tr><th scope="col">Last name</th><th scope="col">First name</th><th scope="col">Title</th><th scope="col">Publisher</th><th scope="col">Publication year</th><th scope="col">Pages</th><th scope="col">Price (Rials)</th><th scope="col">Image</th><th scope="col">Original OCR</th><th scope="col">Review</th></tr></thead>
+            <tbody id="records"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="cameraDialog" aria-labelledby="cameraTitle">
+    <h2 id="cameraTitle">Capture book photos</h2>
+    <p>Allow camera access, hold the page steady in good light, then capture. Each photo is automatically saved to the OCR queue; keep taking photos or close when finished.</p>
+    <label for="cameraDevice">Camera</label>
+    <select id="cameraDevice" disabled></select>
+    <video id="cameraPreview" autoplay muted playsinline aria-label="Live camera preview"></video>
+    <p id="cameraStatus" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button id="capturePhoto" type="button" class="primary" disabled>Capture photo</button>
+      <button id="retryCamera" type="button" hidden>Retry camera</button>
+      <button id="closeCamera" type="button">Close camera</button>
+    </div>
+  </dialog>
+  <dialog id="recordEditor" aria-labelledby="editorTitle">
+    <h2 id="editorTitle">More book fields</h2>
+    <div id="editorFields" class="fields"></div>
+    <p class="muted">Changes stay in the table until you save edits or save Excel.</p>
+    <button id="editorDone">Done</button>
+  </dialog>
+  <dialog id="afterProcessing">
+    <h2>Processing finished</h2>
+    <p id="processingSummary"></p>
+    <p>Review the book table and source links before saving.</p>
+    <div class="actions">
+      <button id="reviewResults" autofocus>Review book table</button>
+      <button id="addMore">A — Add more files</button>
+      <button id="finish">B — Save &amp; close workbook</button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,26 @@
+node_modules/
+models/
+build/
+dist/
+.installed-lock
+*.log
+.env
+.env.*
+data/
+projects/
+images/
+*.bak
+*.tmp
+*.traineddata
+
+# Unused legacy clone files are not part of the OCR release.
+compare-25-8.js
+quick-compare.js
+fa-to-ref-mapping.json
+public/css/style.css
+public/js/app.js
+src/comparator/
+src/exporter/
+src/parser/
+src/transliterator/
+views/
