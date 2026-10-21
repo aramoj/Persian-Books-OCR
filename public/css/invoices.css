@@ -64,3 +64,27 @@ td a.source-icon { display: inline-flex; align-items: center; justify-content: c
   .fields { grid-template-columns: minmax(0, 1fr); }
   .path-bar { flex-wrap: wrap; } .path-bar input { flex-basis: 100%; }
 }
+
+.source-badge { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
+.source-badge.openlibrary { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
+.source-badge.alalc { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+.source-badge.googlebooks { background: #f3e8ff; color: #6b21a8; border: 1px solid #e9d5ff; }
+.source-badge.ketab { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+.btn-small { padding: 4px 8px; font-size: 0.85rem; border-radius: 4px; margin: 2px; }
+.barcode-alert { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 12px; border-radius: 8px; margin: 12px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.camera-mode-bar { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+.book-search { padding: 16px; border: 1px solid #d7e4de; border-radius: 10px; background: #f6faf7; }
+.book-search h3 { margin: 0 0 10px; }
+.book-search select { width: auto; flex-shrink: 0; }
+#bookSearchStatus { margin: 10px 0 0; }
+#bookSearchStatus.error { color: #9b2a18; }
+.book-results { list-style: none; margin: 12px 0 0; padding: 0; max-height: 460px; overflow-y: auto; border-top: 1px solid #d7e4de; }
+.book-results li { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 12px 4px; border-bottom: 1px solid #d7e4de; }
+.book-results .result-info { min-width: 0; flex: 1; }
+.book-results .result-title { font-weight: 650; overflow-wrap: anywhere; }
+.book-results .result-meta { margin-top: 4px; font-size: .9rem; color: #536a60; overflow-wrap: anywhere; }
+.book-results .result-meta a { color: #195e84; margin-left: 8px; }
+.book-results .result-actions { display: flex; flex-wrap: wrap; gap: 6px; flex-shrink: 0; align-items: center; }
+.book-results .result-added { color: #166534; font-weight: 600; font-size: .9rem; }
+.link-button { background: none; border: none; padding: 0; color: #195e84; text-decoration: underline; cursor: pointer; font: inherit; }
+@media (max-width: 850px) { .book-results li { flex-direction: column; } }

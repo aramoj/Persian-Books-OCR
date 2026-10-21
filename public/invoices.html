@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -72,7 +72,9 @@
       <p id="saveState" class="muted"></p>
       <div class="workspace-tabs" role="tablist" aria-label="Workbook views">
         <button id="ocrTab" role="tab" aria-selected="true" aria-controls="ocrPanel">OCR queue <span id="queueBadge" class="badge">0</span></button>
-        <button id="resultsTab" role="tab" aria-selected="false" aria-controls="resultsPanel">Book table <span id="resultsBadge" class="badge">0</span></button>
+                <button id="searchTab" role="tab" aria-selected="false" aria-controls="searchPanel">Find a book <span id="searchBadge" class="badge" title="Suggestions">0</span></button>
+                <button id="resultsTab" role="tab" aria-selected="false" aria-controls="resultsPanel">Book table <span id="resultsBadge" class="badge">0</span></button>
+        <button id="transTab" role="tab" aria-selected="false" aria-controls="transPanel">Transliteration <span id="transBadge" class="badge">0</span></button>
       </div>
       <div id="ocrPanel" role="tabpanel" aria-labelledby="ocrTab">
         <h3>Add book photos</h3>
@@ -92,8 +94,27 @@
           <p id="progressText" aria-live="polite"></p>
         </div>
       </div>
+      <div id="searchPanel" role="tabpanel" aria-labelledby="searchTab" hidden>
+        <div id="bookSearch" class="book-search" role="search" aria-labelledby="bookSearchTitle">
+          <h3 id="bookSearchTitle">Find a book online</h3>
+          <form id="bookSearchForm">
+            <div class="path-bar">
+              <input id="bookQuery" type="search" dir="auto" autocomplete="off" maxlength="200" required aria-label="Title, author or ISBN" placeholder="Type a title, author or ISBN — e.g. بوف کور, Hedayat, 978-964-191-019-0">
+              <select id="bookSearchType" aria-label="Search by">
+                <option value="any">Any field</option>
+                <option value="title">Title</option>
+                <option value="author">Author</option>
+                <option value="isbn">ISBN</option>
+              </select>
+              <button type="submit" class="primary">Search</button>
+            </div>
+          </form>
+          <p id="bookSearchStatus" class="muted" role="status" aria-live="polite">Suggestions come from Open Library, Google Books and ketab.ir. Choose a result to add it to the book table or the transliteration table.</p>
+          <ul id="bookResults" class="book-results" hidden></ul>
+        </div>
+      </div>
       <div id="resultsPanel" role="tabpanel" aria-labelledby="resultsTab" hidden>
-        <div class="section-heading"><h3 id="recordCount">Book records</h3><span>Edit cells, then save. Links open in a new tab/window.</span></div>
+        <div class="section-heading"><div><h3 id="recordCount">Book records (INVOICE sheet)</h3><span>Edit cells, then save.</span></div><div class="actions"><button id="lookupAllBtn" type="button">Cross-reference all with Open Library</button></div></div>
         <p class="muted">Publication year is Solar Hijri, separate from printing year. The template’s سال چاپ uses printing year when available, otherwise publication year. Price is in Rials (explicit Toman prices × 10). Missing or uncertain names, page counts and prices need review. More fields preserves the original author and price text.</p>
         <div class="table-scroll">
           <table id="bookTable">
@@ -102,11 +123,51 @@
           </table>
         </div>
       </div>
+      <div id="transPanel" role="tabpanel" aria-labelledby="transTab" hidden>
+        <div class="section-heading">
+          <div>
+            <h3 id="transCount">Transliteration records (Transliteration sheet)</h3>
+            <span>Romanized ALA-LC bibliographic data cross-referenced with Open Library, Google Books, and Ketab.ir.</span>
+          </div>
+          <div class="actions">
+            <button id="lookupAllTransBtn" type="button">Cross-reference all records</button>
+          </div>
+        </div>
+        <p class="muted">Romanized bibliographic data matching the exact 18-column structure of the INVOICE sheet (Right-to-Left). Edits to transliteration fields are saved and exported to the Transliteration sheet in Excel.</p>
+        <div class="table-scroll">
+          <table id="transTable">
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Author (EN)</th>
+                <th scope="col">Title (EN)</th>
+                <th scope="col">Publisher (EN)</th>
+                <th scope="col">Year</th>
+                <th scope="col">Pages</th>
+                <th scope="col">ISBN</th>
+                <th scope="col">Source</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody id="transRecords"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
   </main>
   <dialog id="cameraDialog" aria-labelledby="cameraTitle">
-    <h2 id="cameraTitle">Capture book photos</h2>
-    <p>Allow camera access, hold the page steady in good light, then capture. Each photo is automatically saved to the OCR queue; keep taking photos or close when finished.</p>
+    <h2 id="cameraTitle">Capture book photos or scan barcode</h2>
+    <p>Allow camera access, hold the page or barcode steady in good light.</p>
+    <div class="camera-mode-bar">
+      <label class="check">
+        <input type="checkbox" id="barcodeScanMode">
+        <strong>Scan ISBN Barcode Mode</strong> — automatically detect EAN-13 barcodes to look up book details
+      </label>
+    </div>
+    <div id="barcodeBanner" class="barcode-alert" hidden>
+      <span>Barcode detected: <strong id="detectedBarcodeText"></strong></span>
+      <button id="useScannedBarcode" type="button" class="primary">Add Book from Barcode</button>
+    </div>
     <label for="cameraDevice">Camera</label>
     <select id="cameraDevice" disabled></select>
     <video id="cameraPreview" autoplay muted playsinline aria-label="Live camera preview"></video>

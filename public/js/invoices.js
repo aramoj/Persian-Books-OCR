@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const $ = id => document.getElementById(id);
 const SUMMARY_FIELDS = [
@@ -17,6 +17,14 @@ let polling = false;
 let cameraStream;
 let cameraRequest = 0;
 let capturing = false;
+let barcodeInterval = null;
+let detectedBarcode = null;
+let barcodeDetector = null;
+if (typeof BarcodeDetector !== 'undefined') {
+  try {
+    barcodeDetector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128'] });
+  } catch (_) {}
+}
 
 function message(text, error = false) {
   $('message').textContent = text;
@@ -44,7 +52,9 @@ function busy(value) {
 }
 
 function action(id, handler, eventName = 'click') {
-  $(id).addEventListener(eventName, async event => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener(eventName, async event => {
     event.preventDefault();
     try { await handler(event); }
     catch (error) { console.error(error); message(error.message, true); }
@@ -63,12 +73,18 @@ function show(id) {
   for (const section of ['newWorkbook', 'openWorkbook', 'workspace']) $(section).hidden = section !== id;
 }
 
+const TABS = ['ocr', 'search', 'results', 'trans'];
+
 function switchTab(id) {
-  for (const tab of ['ocr', 'results']) {
+  for (const tab of TABS) {
     const active = tab === id;
-    $(`${tab}Panel`).hidden = !active;
-    $(`${tab}Tab`).setAttribute('aria-selected', String(active));
-    $(`${tab}Tab`).tabIndex = active ? 0 : -1;
+    const panel = $(`${tab}Panel`);
+    const btn = $(`${tab}Tab`);
+    if (panel) panel.hidden = !active;
+    if (btn) {
+      btn.setAttribute('aria-selected', String(active));
+      btn.tabIndex = active ? 0 : -1;
+    }
   }
 }
 
@@ -169,6 +185,10 @@ function updateCameraControls() {
 }
 
 function stopCamera() {
+  if (barcodeInterval) { clearInterval(barcodeInterval); barcodeInterval = null; }
+  detectedBarcode = null;
+  const banner = $('barcodeBanner');
+  if (banner) banner.hidden = true;
   cameraRequest++;
   if (cameraStream) cameraStream.getTracks().forEach(track => track.stop());
   cameraStream = null;
@@ -217,6 +237,24 @@ async function startCamera(deviceId) {
       message('Camera disconnected. Reconnect it and try again.', true);
     });
     $('cameraStatus').textContent = 'Camera ready. Capture each page to add it to the OCR queue.';
+    if (barcodeDetector) {
+      barcodeInterval = setInterval(async () => {
+        if (!cameraStream || !$('barcodeMode')?.checked || capturing) return;
+        try {
+          const preview = $('cameraPreview');
+          if (!preview || !preview.videoWidth) return;
+          const barcodes = await barcodeDetector.detect(preview);
+          if (barcodes.length) {
+            const raw = barcodes[0].rawValue;
+            if (/^97[89]d{10}$/.test(raw) || barcodes[0].format === 'ean_13') {
+              detectedBarcode = raw;
+              $('barcodeText').textContent = `ISBN Barcode Detected: ${raw}`;
+              $('barcodeBanner').hidden = false;
+            }
+          }
+        } catch (_) {}
+      }, 500);
+    }
     updateCameraControls();
   } catch (error) {
     if (request !== cameraRequest) return;
@@ -312,6 +350,246 @@ function editMore(record) {
   $('recordEditor').showModal();
 }
 
+
+async function lookupAllIsbns() {
+  if (!project || !project.records.length) return;
+  await operation(async () => {
+    message('Cross-referencing all records with Open Library…');
+    await saveEdits();
+    project = await api(`/api/projects/${project.id}/lookup-all`, { method: 'POST' });
+    renderProject();
+    message('All records cross-referenced with Open Library and transliterated.');
+  });
+}
+
+async function useScannedBarcode() {
+  if (!detectedBarcode || !project) return;
+  const isbn = detectedBarcode;
+  await operation(async () => {
+    message(`Looking up ISBN ${isbn} from scanned barcode…`);
+    const enriched = await api('/api/barcode/lookup', {
+      method: 'POST',
+      body: JSON.stringify({ isbn }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const newRecord = {
+      id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'rec-' + Date.now(),
+      title: enriched.title || '',
+      author: enriched.author || '',
+      lastName: enriched.lastName || '',
+      firstName: enriched.firstName || '',
+      publisher: enriched.publisher || '',
+      place: enriched.place || '',
+      isbn: isbn,
+      barcode: isbn,
+      pages: enriched.pages || '',
+      titleEn: enriched.titleEn || '',
+      lastNameEn: enriched.lastNameEn || '',
+      firstNameEn: enriched.firstNameEn || '',
+      authorEn: enriched.authorEn || '',
+      publisherEn: enriched.publisherEn || '',
+      placeEn: enriched.placeEn || '',
+      transliterationSource: enriched.transliterationSource || 'Barcode Scan',
+      openLibraryUrl: enriched.openLibraryUrl || '',
+      imageIds: [],
+      warnings: [],
+      rawText: `Scanned via camera barcode: ${isbn}`,
+    };
+    project = await api(`/api/projects/${encodeURIComponent(project.id)}/records`, { method: 'POST', body: JSON.stringify(newRecord), headers: { 'Content-Type': 'application/json' } });
+    renderProject();
+    $('barcodeBanner').hidden = true;
+    message(`Added book from barcode ${isbn}.`);
+    switchTab('trans');
+    closeCamera();
+  });
+}
+
+function sourceClass(src) {
+  return src.includes('Open Library') ? 'openlibrary' : src.includes('Google Books') ? 'googlebooks' : src.includes('ketab') ? 'ketab' : 'alalc';
+}
+
+let searchSequence = 0;
+let searchTimer = null;
+
+function searchStatus(text, error = false) {
+  $('bookSearchStatus').textContent = text;
+  $('bookSearchStatus').classList.toggle('error', error);
+}
+
+async function searchBooks() {
+  clearTimeout(searchTimer);
+  const query = $('bookQuery').value.trim();
+  const type = $('bookSearchType').value;
+  const sequence = ++searchSequence;
+  if (query.length < 2) {
+    $('bookResults').hidden = true;
+    $('searchBadge').textContent = 0;
+    searchStatus('Type at least 2 characters of a title, author or ISBN.');
+    return;
+  }
+  searchStatus(`Searching Open Library, Google Books and ketab.ir for “${query}”…`);
+  try {
+    const response = await api(`/api/books/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(type)}`);
+    if (sequence !== searchSequence) return;
+    renderSearchResults(response);
+  } catch (error) {
+    if (sequence !== searchSequence) return;
+    $('bookResults').hidden = true;
+    $('searchBadge').textContent = 0;
+    searchStatus(`Search failed: ${error.message}`, true);
+  }
+}
+
+function renderSearchResults({ results, sources, type }) {
+  const summary = sources.map(source => source.ok ? `${source.name}: ${source.count}` : `${source.name}: unavailable (${source.error})`).join(' · ');
+  searchStatus(results.length
+    ? `${results.length} suggestion(s)${type === 'isbn' ? ' for ISBN' : ''} — ${summary}. Choose where to add a book.`
+    : `No books found — ${summary}. Try another spelling, the Persian title, or search by ISBN.`, !sources.some(source => source.ok));
+  $('bookResults').replaceChildren();
+  for (const result of results) {
+    const li = document.createElement('li');
+    const info = document.createElement('div');
+    info.className = 'result-info';
+    const title = document.createElement('div');
+    title.className = 'result-title';
+    title.dir = 'auto';
+    title.textContent = [result.title, result.subtitle].filter(Boolean).join(': ');
+    const meta = document.createElement('div');
+    meta.className = 'result-meta';
+    meta.dir = 'auto';
+    const badge = document.createElement('span');
+    badge.className = `source-badge ${sourceClass(result.source)}`;
+    badge.textContent = result.source;
+    const details = [
+      result.author || (result.source === 'ketab.ir' ? 'Author added from ketab.ir on selection' : ''),
+      result.publisher, result.place, result.edition, result.year,
+      result.pages && `${result.pages} pages`, result.isbn && `ISBN ${result.isbn}`,
+    ].filter(Boolean).join(' · ');
+    meta.append(badge, document.createTextNode(` ${details}`));
+    if (result.url) {
+      const link = document.createElement('a');
+      link.href = result.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'View ↗';
+      link.title = `Open this book on ${result.source}`;
+      meta.append(link);
+    }
+    info.append(title, meta);
+    const actions = document.createElement('div');
+    actions.className = 'result-actions';
+    for (const [target, label] of [['book', 'Add to Book table'], ['trans', 'Add to Transliteration']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn-small';
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        addSearchResult(result, target, actions).catch(error => { console.error(error); message(error.message, true); });
+      });
+      actions.append(button);
+    }
+    li.append(info, actions);
+    $('bookResults').append(li);
+  }
+  $('bookResults').hidden = !results.length;
+  $('searchBadge').textContent = results.length;
+}
+
+async function addSearchResult(result, target, actions) {
+  if (!project) throw new Error('Create or open a workbook before adding books.');
+  await operation(async () => {
+    message(`Adding “${result.title}” from ${result.source}…`);
+    await saveEdits();
+    project = await api(`/api/projects/${project.id}/search-records`, { method: 'POST', body: { result, target } });
+    renderProject();
+    const tab = target === 'book' ? 'results' : 'trans';
+    const tableName = target === 'book' ? 'Book table' : 'Transliteration';
+    const added = document.createElement('span');
+    added.className = 'result-added';
+    added.textContent = `✓ Added as book ${project.records.length} `;
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'link-button';
+    open.textContent = `Open ${tableName}`;
+    open.addEventListener('click', () => {
+      switchTab(tab);
+      $(`${tab}Tab`).focus();
+      const rows = $(tab === 'results' ? 'records' : 'transRecords').rows;
+      rows[rows.length - 1]?.scrollIntoView({ block: 'nearest' });
+    });
+    added.append(open);
+    actions.querySelector('.result-added')?.remove();
+    actions.prepend(added);
+    message(`Added “${result.title}” from ${result.source} as book ${project.records.length} in the ${tableName} tab. Review the fields there, then save.`);
+  });
+}
+
+function renderTransliteration() {
+  $('transBadge').textContent = project.records.length;
+  $('transCount').textContent = `Transliteration records (${project.records.length})`;
+  $('transRecords').replaceChildren();
+  for (const [index, record] of project.records.entries()) {
+    const row = document.createElement('tr');
+
+    const numCell = document.createElement('td');
+    numCell.textContent = record.number || String(index + 1);
+
+    const authorCell = document.createElement('td');
+    authorCell.append(fieldInput(record, 'authorEn', 'Author (EN)'));
+
+    const titleCell = document.createElement('td');
+    titleCell.append(fieldInput(record, 'titleEn', 'Title (EN)'));
+
+    const pubCell = document.createElement('td');
+    pubCell.append(fieldInput(record, 'publisherEn', 'Publisher (EN)'));
+
+    const yearCell = document.createElement('td');
+    yearCell.textContent = record.printingYear || record.publicationYear || '—';
+
+    const pageCell = document.createElement('td');
+    pageCell.textContent = record.pages || '—';
+
+    const isbnCell = document.createElement('td');
+    isbnCell.textContent = record.isbn || '—';
+
+    const srcCell = document.createElement('td');
+    const badge = document.createElement('span');
+    const src = record.transliterationSource || 'ALA-LC Rule Engine';
+    badge.className = `source-badge ${sourceClass(src)}`;
+    badge.textContent = src;
+    srcCell.append(badge);
+    if (record.openLibraryUrl) {
+      const olLink = document.createElement('a');
+      olLink.href = record.openLibraryUrl;
+      olLink.target = '_blank';
+      olLink.rel = 'noopener';
+      olLink.textContent = ' ↗ OL';
+      olLink.title = 'View on Open Library';
+      srcCell.append(olLink);
+    }
+
+    const actCell = document.createElement('td');
+    const lookupBtn = document.createElement('button');
+    lookupBtn.type = 'button';
+    lookupBtn.className = 'btn-small';
+    lookupBtn.textContent = 'Lookup';
+    lookupBtn.title = 'Cross-reference this book with Open Library';
+    lookupBtn.addEventListener('click', async () => {
+      await operation(async () => {
+        message(`Looking up book ${index + 1}…`);
+        await saveEdits();
+        project = await api(`/api/projects/${project.id}/records/${encodeURIComponent(record.id)}/lookup`, { method: 'POST' });
+        renderProject();
+        message(`Book ${index + 1} cross-referenced with Open Library.`);
+      });
+    });
+    actCell.append(lookupBtn);
+
+    row.append(numCell, authorCell, titleCell, pubCell, yearCell, pageCell, isbnCell, srcCell, actCell);
+    $('transRecords').append(row);
+  }
+}
+
 function renderProject() {
   $('workbookNameHeading').textContent = project.name;
   $('workbookPath').textContent = project.workbookPath;
@@ -378,6 +656,7 @@ function renderProject() {
     row.append(images, original, review);
     $('records').append(row);
   }
+  renderTransliteration();
 }
 
 function renderMapping() {
@@ -537,14 +816,32 @@ action('saveDraft', () => operation(async () => { await saveEdits(); message('Wo
 action('saveExcel', () => saveExcel(false));
 action('saveClose', () => saveExcel(true));
 action('ocrTab', () => switchTab('ocr'));
+action('searchTab', () => { switchTab('search'); $('bookQuery').focus(); });
 action('resultsTab', () => switchTab('results'));
-for (const id of ['ocrTab', 'resultsTab']) $(id).addEventListener('keydown', event => {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-  event.preventDefault();
-  const tab = event.key === 'Home' ? 'ocr' : event.key === 'End' ? 'results' : id === 'ocrTab' ? 'results' : 'ocr';
-  switchTab(tab);
-  $(`${tab}Tab`).focus();
+action('transTab', () => switchTab('trans'));
+action('lookupAllBtn', lookupAllIsbns);
+action('lookupAllTransBtn', lookupAllIsbns);
+action('useScannedBarcode', useScannedBarcode);
+action('bookSearchForm', searchBooks, 'submit');
+$('bookQuery').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  if ($('bookQuery').value.trim().length >= 3) searchTimer = setTimeout(() => { void searchBooks(); }, 700);
 });
+action('bookSearchType', () => { if ($('bookQuery').value.trim().length >= 2) return searchBooks(); }, 'change');
+for (const [index, tab] of TABS.entries()) {
+  const el = $(`${tab}Tab`);
+  if (!el) continue;
+  el.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? TABS[0]
+      : event.key === 'End' ? TABS[TABS.length - 1]
+        : TABS[(index + (event.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+    switchTab(next);
+    const target = $(`${next}Tab`);
+    if (target) target.focus();
+  });
+}
 action('editorDone', () => $('recordEditor').close());
 action('reviewResults', () => { $('afterProcessing').close(); switchTab('results'); $('resultsTab').focus(); });
 action('addMore', () => { $('afterProcessing').close(); switchTab('ocr'); $('imageFiles').click(); });

@@ -482,3 +482,160 @@ test('camera JPEG captures persist as separate queued images and records', async
     await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
   }
 });
+
+const { parseKetabSearch, parseKetabBook } = require('../src/invoices/sources/ketab');
+const searchService = require('../src/invoices/searchService');
+const { EventEmitter } = require('node:events');
+const https = require('node:https');
+
+const KETAB_ID = 'bd8e5caf-d37f-402e-9fde-9b69b67770f9';
+const KETAB_SEARCH_HTML = `
+  <div class="card mt-4" style="x"><div class="card-body">
+    <h4 class="card-title"><b><a class="text-dark" href="/book/${KETAB_ID}" target="_blank">
+      &#x6A9;&#x627;&#x631;&#x62A; &#x67E;&#x633;&#x62A;&#x627;&#x644;</a></b></h4>
+    <div class="my-1" style="font-size:13px;">ناشر: مروارید</div>
+    <div class="my-1" style="font-size:13px;">چاپ 1 سال 1387</div>
+    <div class="my-1" style="font-size:13px;">272 صفحه رقعی</div>
+    <div class="my-1 d-none" style="font-size:13px;">0 ریال</div>
+  </div></div>
+  <div class="card mt-4"><a class="text-dark" href="/book/${KETAB_ID}">duplicate</a></div>`;
+const KETAB_BOOK_HTML = `<h1>کارت پستال</h1>
+  <div class="col-lg-2 col-4 pe-0 col-4 border-0 text-muted">قیمت</div>
+  <div class="col-lg-10 col-8 ps-0 boldTr border-0"> 39,000 </div>
+  <div class="col-lg-2 pe-0 col-4 border-0 text-muted">شابک</div>
+  <div class="col-lg-10 ps-0 col-8 boldTr border-0">978-964-191-019-0</div>
+  <span style="font-weight:normal"> نويسنده : <a class="unlink" href="/search/author/x"> شریفیان ، روح‌انگیز </a></span>
+  <span style="font-weight:normal"> مترجم : <a class="unlink" href="/search/author/y"> احمدی ، علی </a></span>
+  <a href="/Publisher/1">مروارید</a>
+  <div class="col-3 py-2 border-bottom border-0 text-muted">محل نشر</div>
+  <div class="col-9 py-2 border-bottom boldTr">تهران - تهران</div>
+  <div class="col-3 py-2 border-bottom border-0 text-muted">مشخصات</div>
+  <div class="col-9 py-2 border-bottom boldTr"> جلد - 272 صفحه - تالیف - چاپ 1 </div>
+  <span>تاریخ نشر</span> <span>1387/01/01</span>`;
+
+function mockKetabHttps(pages) {
+  return mock.method(https, 'request', (options, callback) => {
+    const req = new EventEmitter();
+    req.end = () => setImmediate(() => {
+      const res = new EventEmitter();
+      const body = pages(options.path);
+      Object.assign(res, { statusCode: body === null ? 404 : 200, headers: {} });
+      callback(res);
+      if (body) res.emit('data', body);
+      res.emit('end');
+    });
+    req.destroy = () => {};
+    return req;
+  });
+}
+
+test('parses ketab.ir search cards and book details', () => {
+  const results = parseKetabSearch(KETAB_SEARCH_HTML);
+  assert.equal(results.length, 1);
+  assert.deepEqual(results[0], {
+    source: 'ketab.ir', title: 'کارت پستال', publisher: 'مروارید', edition: 'چاپ 1',
+    publicationYear: '1387', pages: '272', url: `https://ketab.ir/book/${KETAB_ID}`,
+  });
+  const book = parseKetabBook(KETAB_BOOK_HTML, results[0].url);
+  assert.equal(book.isbn, '978-964-191-019-0');
+  assert.equal(book.place, 'تهران');
+  assert.equal(book.price, '39,000 ریال');
+  assert.deepEqual(book.creators, [
+    { role: 'نويسنده', name: 'شریفیان ، روح‌انگیز' }, { role: 'مترجم', name: 'احمدی ، علی' },
+  ]);
+});
+
+test('detects ISBN queries and validates book search input', async () => {
+  assert.equal(searchService.resolveType('978-964-191-019-0', 'any'), 'isbn');
+  assert.equal(searchService.resolveType('۹۷۸۹۶۴۱۹۱۰۱۹۰', 'any'), 'isbn');
+  assert.equal(searchService.resolveType('بوف کور', 'any'), 'any');
+  assert.equal(searchService.resolveType('Hedayat', 'author'), 'author');
+  await assert.rejects(searchService.searchBooks('a'), { status: 400 });
+  await assert.rejects(searchService.searchBooks('Hedayat', 'publisher'), { status: 400 });
+  await assert.rejects(searchService.recordFromSearchResult({ source: 'evil.example', title: 'x' }), { status: 400 });
+  await assert.rejects(searchService.recordFromSearchResult({ source: 'Open Library', title: 'x' }, 'other'), { status: 400 });
+});
+
+test('maps Latin catalog results to transliteration or book fields without inventing Solar Hijri years', async () => {
+  const result = {
+    source: 'Open Library', title: 'The Blind Owl', authors: ['Ṣādiq Hidāyat', 'Naveed Noori'],
+    publisher: 'Grove Press', year: '1994', pages: '128', isbn: '9780802131805',
+    url: 'https://openlibrary.org/books/OL7874589M',
+  };
+  const trans = await searchService.recordFromSearchResult(result, 'trans');
+  assert.equal(trans.title, undefined);
+  assert.equal(trans.titleEn, 'The Blind Owl');
+  assert.equal(trans.authorEn, 'Ṣādiq Hidāyat');
+  assert.equal(trans.lastNameEn, 'Hidāyat');
+  assert.equal(trans.contributorsEn, 'Naveed Noori');
+  assert.equal(trans.publisherEn, 'Grove Press');
+  assert.equal(trans.publicationYear, undefined);
+  assert.match(trans.notes, /Published 1994 \(Gregorian, per Open Library\)/);
+  assert.equal(trans.transliterationSource, 'Open Library');
+  assert.equal(trans.openLibraryUrl, result.url);
+  const book = await searchService.recordFromSearchResult({ ...result, url: 'https://evil.example/x' }, 'book');
+  assert.equal(book.title, 'The Blind Owl');
+  assert.equal(book.lastName, 'Hidāyat');
+  assert.equal(book.firstName, 'Ṣādiq');
+  assert.equal(book.openLibraryUrl, '');
+  assert.doesNotMatch(book.notes, /evil/);
+});
+
+test('HTTP book search suggests from all sources and adds the selected ketab.ir book', async () => {
+  const realFetch = globalThis.fetch;
+  const fetchMock = mock.method(globalThis, 'fetch', async (url, options) => {
+    const target = String(url);
+    if (target.startsWith('https://openlibrary.org/search.json')) {
+      assert.match(target, /[?&]isbn=9789641910190/);
+      return Response.json({ docs: [{ key: '/works/OL1W', title: 'Kārt pustāl', author_name: ['Rūḥʹangīz Sharīfiyān'],
+        editions: { docs: [{ key: '/books/OL1M', title: 'Kārt pustāl', publisher: ['Ich and Is'], publish_date: ['2009'], isbn: ['9789641910190'] }] } }] });
+    }
+    if (target.startsWith('https://www.googleapis.com/books/v1/volumes')) return new Response('{}', { status: 429 });
+    return realFetch(url, options);
+  });
+  const httpsMock = mockKetabHttps(urlPath => {
+    if (urlPath === '/') return '<html></html>';
+    if (urlPath.startsWith('/search/')) return KETAB_SEARCH_HTML;
+    if (urlPath === `/book/${KETAB_ID}`) return KETAB_BOOK_HTML;
+    return null;
+  });
+  const listener = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => listener.once('listening', resolve));
+  try {
+    const base = `http://127.0.0.1:${listener.address().port}`;
+    const config = await (await fetch(base + '/api/config')).json();
+    const post = (url, body) => fetch(base + url, {
+      method: 'POST', headers: { 'X-App-Token': config.token, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal((await fetch(`${base}/api/books/search?q=x`)).status, 400);
+    const search = await (await fetch(`${base}/api/books/search?q=${encodeURIComponent('978-964-191-019-0')}`)).json();
+    assert.equal(search.type, 'isbn');
+    assert.deepEqual(search.sources.map(source => [source.name, source.ok, source.count]),
+      [['Open Library', true, 1], ['Google Books', false, 0], ['ketab.ir', true, 1]]);
+    assert.equal(search.results[0].url, 'https://openlibrary.org/books/OL1M');
+    let project = await (await post('/api/projects', { folder: root, fileName: 'search.xlsx' })).json();
+    const ketabResult = search.results.find(result => result.source === 'ketab.ir');
+    assert.equal((await post(`/api/projects/${project.id}/search-records`, { result: ketabResult, target: 'nowhere' })).status, 400);
+    const added = await post(`/api/projects/${project.id}/search-records`, { result: ketabResult, target: 'trans' });
+    assert.equal(added.status, 201);
+    project = await added.json();
+    assert.equal(project.records.length, 1);
+    const record = store.load(project.id).records[0];
+    assert.equal(record.number, '1');
+    assert.equal(record.title, 'کارت پستال');
+    assert.equal(record.lastName, 'شریفیان');
+    assert.equal(record.firstName, 'روح‌انگیز');
+    assert.equal(record.contributors, 'مترجم: علی احمدی');
+    assert.equal(record.isbn, '978-964-191-019-0');
+    assert.equal(record.place, 'تهران');
+    assert.equal(record.publicationYear, '1387');
+    assert.equal(record.priceRials, '39000');
+    assert.ok(record.titleEn && record.lastNameEn && record.publisherEn);
+    assert.equal(record.transliterationSource, 'ketab.ir + ALA-LC');
+    assert.deepEqual(record.imageIds, []);
+  } finally {
+    fetchMock.mock.restore();
+    httpsMock.mock.restore();
+    await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+  }
+});

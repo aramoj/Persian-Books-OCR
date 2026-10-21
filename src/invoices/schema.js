@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const { randomUUID } = require('node:crypto');
 
@@ -19,6 +19,39 @@ const COLUMNS = [
   ['id', 'Record ID'], ['number', '#'], ...FIELDS,
   ['sources', 'Source images'], ['addedAt', 'Date added'],
 ];
+const TRANSLITERATION_FIELDS = [
+  ['titleEn', 'Title (EN)'],
+  ['lastNameEn', 'Author last name (EN)'],
+  ['firstNameEn', 'Author first name (EN)'],
+  ['authorEn', 'Author full name (EN)'],
+  ['contributorsEn', 'Contributors (EN)'],
+  ['placeEn', 'Publication place (EN)'],
+  ['publisherEn', 'Publisher (EN)'],
+  ['editionEn', 'Edition (EN)'],
+  ['transliterationSource', 'Metadata source'],
+];
+
+const TRANSLITERATION_COLUMNS = [
+  ['number', '#', 6],
+  ['lastNameEn', 'Author Last Name (EN)', 22],
+  ['firstNameEn', 'Author First Name (EN)', 20],
+  ['titleEn', 'Title (EN)', 42],
+  ['contributorsEn', 'Contributors (EN)', 25],
+  ['placeEn', 'Place of Publication (EN)', 20],
+  ['publisherEn', 'Publisher (EN)', 28],
+  ['printingYear', 'Year', 10],
+  ['editionEn', 'Edition (EN)', 16],
+  ['pages', 'Pages', 10],
+  ['dimensions', 'Size (cm)', 12],
+  ['binding', 'Binding', 14],
+  ['volume', 'VOL', 8],
+  ['isbn', 'ISBN/ISSN', 18],
+  ['isbnSet', 'ISBN (Set)', 18],
+  ['barcode', 'HARVARD BARCODE', 20],
+  ['priceRials', 'Price (Rials)', 16],
+  ['notes', 'Notes', 30],
+];
+
 const TEMPLATE_COLUMNS = [
   ['number', '#'], ['lastName', 'نام خانوادگی سرشناسه'], ['firstName', 'نام سرشناسه'],
   ['title', 'عنوان کتاب'], ['contributors', 'دیگر پدیدآوران'], ['place', 'محل نشر'],
@@ -52,7 +85,7 @@ function authorNames(author, catalogName = '') {
 }
 
 function completeRecord(record) {
-  const result = { ...Object.fromEntries(FIELDS.map(([key]) => [key, ''])), ...record };
+  const result = { ...Object.fromEntries(FIELDS.map(([key]) => [key, ''])), ...Object.fromEntries(TRANSLITERATION_FIELDS.map(([key]) => [key, ''])), imageIds: [], warnings: [], ...record };
   if (!result.firstName && !result.lastName) {
     const catalog = normalized(result.rawText || '').match(/سرشناسه\s*[:：]\s*([^\n]+)/);
     Object.assign(result, authorNames(result.author, catalog?.[1]));
@@ -174,6 +207,7 @@ function warningsFor(record, records = []) {
 }
 
 module.exports = {
-  FIELDS, COLUMNS, TEMPLATE_COLUMNS, digits, normalized, validIsbn, blankRecord,
+  FIELDS, COLUMNS, TEMPLATE_COLUMNS, TRANSLITERATION_FIELDS, TRANSLITERATION_COLUMNS, digits, normalized, validIsbn, blankRecord,
   extractFields, warningsFor, priceInRials, authorNames, completeRecord,
 };
+

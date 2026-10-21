@@ -1,12 +1,12 @@
-# Persian Books-OCR V0.0.1
+# Persian Books-OCR V0.1.0
 
 A local Windows application for Persian book-image OCR and editable,
 right-to-left Excel workbooks. OCR runs on your computer, not a cloud service.
-V0.0.1 is an early release: always review OCR before exporting.
+V0.1.0 is an early release: always review OCR before exporting.
 
 ## Install the Windows app
 
-Download `Persian-Books-OCR-V0.0.1-Setup-x64.exe` and `SHA256SUMS.txt` from
+Download `Persian-Books-OCR-V0.1.0-Setup-x64.exe` and `SHA256SUMS.txt` from
 [GitHub Releases](https://github.com/aramoj/Persian-Books-OCR/releases).
 Verify the SHA-256 with `Get-FileHash`, run Setup, then start **Persian Books-OCR**
 from the Start menu. Windows 10/11 x64 and a modern browser are required.
@@ -106,6 +106,23 @@ replace an existing value.
    updates the workbook. **Save & close workbook** returns to the saved workbook
    list; it does not close your browser or control an Excel application window.
    Existing rows can be edited and new photos appended without duplication.
+8. The **Find a book** tab (next to **OCR queue**) adds books without photos.
+   Its badge counts the current suggestions.
+   Type a title, author or ISBN in Persian or English; suggestions appear after a
+   short pause, or press **Search**. Choose **Any field**, **Title**, **Author** or
+   **ISBN** to narrow the search (ISBNs are detected automatically). The local
+   server queries Open Library, Google Books and ketab.ir in parallel and reports
+   each source's result count or error. Choose **Add to Book table** or
+   **Add to Transliteration** on a result to append it as a new record. You stay
+   on the search tab to add more books; **Open Book table** /
+   **Open Transliteration** next to the ✓ jumps to the new row.
+   ketab.ir picks are enriched from the book's ketab.ir page with author,
+   contributors, ISBN, place and price. Persian values fill the Persian fields and are
+   transliterated with the ALA-LC rules. Romanized catalog values fill the
+   English fields, and also the Persian columns when added to the book table.
+   Gregorian years are recorded in Notes, never as Solar Hijri years. Book
+   searches need internet access. Set `GOOGLE_BOOKS_API_KEY` to avoid Google
+   Books rate limits (HTTP 429).
 
 Photo additions and OCR results persist immediately. Manual edits must be saved;
 navigation inside the app saves them and browser closing warns about unsaved edits.

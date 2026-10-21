@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const express = require('express');
 const multer = require('multer');
@@ -10,7 +10,12 @@ const store = require('./src/invoices/store');
 const excel = require('./src/invoices/workbook');
 const ocr = require('./src/invoices/ocr');
 const nativePicker = require('./src/invoices/nativePicker');
-const { FIELDS, COLUMNS, TEMPLATE_COLUMNS, blankRecord, warningsFor, priceInRials } = require('./src/invoices/schema');
+const {
+  FIELDS, COLUMNS, TEMPLATE_COLUMNS, TRANSLITERATION_FIELDS, TRANSLITERATION_COLUMNS,
+  blankRecord, warningsFor, priceInRials, completeRecord,
+} = require('./src/invoices/schema');
+const { crossReferenceRecord, transliterateRecord } = require('./src/invoices/metadataService');
+const { searchBooks, recordFromSearchResult } = require('./src/invoices/searchService');
 
 store.initialize();
 const app = express();
@@ -29,7 +34,7 @@ app.use((req, res, next) => {
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) return next(excel.problem('Local access only.', 403));
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self' vscode-webview: *; base-uri 'none'; form-action 'self'");
   if (!['GET', 'HEAD'].includes(req.method) && req.get('X-App-Token') !== token) {
     return next(excel.problem('App authorization expired. Refresh this page.', 403));
   }
@@ -56,6 +61,8 @@ function presented(project) {
 app.get('/api/config', (req, res) => res.json({
   name: 'Persian Books-OCR', version, token, fields: FIELDS, columns: COLUMNS,
   templateColumns: TEMPLATE_COLUMNS,
+  transliterationColumns: TRANSLITERATION_COLUMNS,
+  transliterationFields: TRANSLITERATION_FIELDS,
   homeDirectory: require('node:os').homedir(),
   engine: { ...ocr.engine, ready: ocr.ready() }, dataDirectory: store.DATA_DIR,
 }));
@@ -181,6 +188,21 @@ app.get('/api/projects/:id/records/:recordId/ocr', route((req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.type('text/plain').send(record.rawText || 'No original OCR text is available for this record yet.');
 }));
+app.post('/api/projects/:id/records', route((req, res) => {
+  available(req.params.id);
+  const project = store.load(req.params.id);
+  const newRecord = completeRecord({
+    id: randomUUID(),
+    number: String(project.records.length + 1),
+    ...req.body,
+    imageIds: req.body.imageIds || [],
+    warnings: [],
+    addedAt: new Date().toISOString(),
+  });
+  project.records.push(newRecord);
+  res.status(201).json(presented(store.save(project)));
+}));
+
 app.put('/api/projects/:id/records', route((req, res) => {
   available(req.params.id);
   const project = store.load(req.params.id);
@@ -192,7 +214,7 @@ app.put('/api/projects/:id/records', route((req, res) => {
     ids.add(edit.id);
     const printedPriceChanged = typeof edit.price === 'string' && edit.price !== record.price;
     const rialPriceChanged = typeof edit.priceRials === 'string' && edit.priceRials !== record.priceRials;
-    for (const [field] of FIELDS) {
+    for (const [field] of [...FIELDS, ...TRANSLITERATION_FIELDS]) {
       if (edit[field] === undefined) continue;
       if (typeof edit[field] !== 'string' || edit[field].length > 20000) throw excel.problem(`Invalid ${field}; use text up to 20,000 characters.`);
       record[field] = edit[field];
@@ -204,6 +226,66 @@ app.put('/api/projects/:id/records', route((req, res) => {
   }
   project.closedAt = null;
   res.json(presented(store.save(project)));
+}));
+
+app.post('/api/projects/:id/records/:recordId/lookup', route(async (req, res) => {
+  available(req.params.id);
+  const project = store.load(req.params.id);
+  const record = project.records.find(item => item.id === req.params.recordId);
+  if (!record) throw excel.problem('Record not found.', 404);
+  const enriched = await crossReferenceRecord(record);
+  Object.assign(record, enriched);
+  res.json(presented(store.save(project)));
+}));
+
+app.post('/api/projects/:id/lookup-all', route(async (req, res) => {
+  available(req.params.id);
+  busy.add(req.params.id);
+  try {
+    const project = store.load(req.params.id);
+    for (const record of project.records) {
+      try {
+        const enriched = await crossReferenceRecord(record);
+        Object.assign(record, enriched);
+      } catch (_) {}
+    }
+    res.json(presented(store.save(project)));
+  } finally {
+    busy.delete(req.params.id);
+  }
+}));
+
+app.post('/api/barcode/lookup', route(async (req, res) => {
+  const isbn = req.body.isbn;
+  if (!isbn) throw excel.problem('ISBN or barcode value is required.');
+  const enriched = await crossReferenceRecord({ ...req.body, isbn, barcode: req.body.barcode || isbn });
+  res.json(enriched);
+}));
+
+app.get('/api/books/search', route(async (req, res) => {
+  const { q, type = 'any' } = req.query;
+  if (typeof q !== 'string' || typeof type !== 'string') throw excel.problem('Enter a title, author or ISBN to search.');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await searchBooks(q, type));
+}));
+
+app.post('/api/projects/:id/search-records', route(async (req, res) => {
+  available(req.params.id);
+  store.load(req.params.id);
+  busy.add(req.params.id);
+  try {
+    const fields = await recordFromSearchResult(req.body.result, req.body.target);
+    const project = store.load(req.params.id);
+    project.records.push(completeRecord({
+      id: randomUUID(),
+      number: String(project.records.length + 1),
+      ...fields,
+      imageIds: [],
+      addedAt: new Date().toISOString(),
+    }));
+    project.closedAt = null;
+    res.status(201).json(presented(store.save(project)));
+  } finally { busy.delete(req.params.id); }
 }));
 
 async function runOcr(id, job) {

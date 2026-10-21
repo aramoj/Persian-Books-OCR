@@ -1,12 +1,13 @@
-'use strict';
+﻿'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const ExcelJS = require('exceljs');
 const {
-  FIELDS, COLUMNS, TEMPLATE_COLUMNS, blankRecord, completeRecord, normalized, digits, priceInRials,
+  FIELDS, COLUMNS, TEMPLATE_COLUMNS, TRANSLITERATION_COLUMNS, blankRecord, completeRecord, normalized, digits, priceInRials,
 } = require('./schema');
+const { transliterateRecord } = require('./metadataService');
 const TEMPLATE_FILE = path.join(__dirname, '..', '..', 'templates', 'WorkBook template.xlsx');
 
 function problem(message, status = 400) {
@@ -111,6 +112,40 @@ async function importWorkbook(file, sheetName, headerRow, mapping, expectedHash)
     if (!record.author) record.author = [record.firstName, record.lastName].filter(Boolean).join(' ');
     records.push(completeRecord(record));
   }
+  const transWs = wb.getWorksheet('Transliteration');
+  if (transWs && transWs.rowCount > 2) {
+    const transMap = new Map();
+    for (let r = 3; r <= transWs.rowCount; r++) {
+      const num = transWs.getRow(r).getCell(1).text.trim();
+      if (!num) continue;
+      const transData = {
+        lastNameEn: transWs.getRow(r).getCell(2).text.trim(),
+        firstNameEn: transWs.getRow(r).getCell(3).text.trim(),
+        titleEn: transWs.getRow(r).getCell(4).text.trim(),
+        contributorsEn: transWs.getRow(r).getCell(5).text.trim(),
+        placeEn: transWs.getRow(r).getCell(6).text.trim(),
+        publisherEn: transWs.getRow(r).getCell(7).text.trim(),
+        editionEn: transWs.getRow(r).getCell(9).text.trim(),
+      };
+      const noteCell = transWs.getRow(r).getCell(18).text.trim();
+      const srcMatch = noteCell.match(/\[([^\]]+)\]/);
+      if (srcMatch) transData.transliterationSource = srcMatch[1];
+      transMap.set(num, transData);
+    }
+    for (const record of records) {
+      const t = transMap.get(String(record.number));
+      if (t) {
+        if (t.titleEn) record.titleEn = t.titleEn;
+        if (t.lastNameEn) record.lastNameEn = t.lastNameEn;
+        if (t.firstNameEn) record.firstNameEn = t.firstNameEn;
+        if (t.contributorsEn) record.contributorsEn = t.contributorsEn;
+        if (t.placeEn) record.placeEn = t.placeEn;
+        if (t.publisherEn) record.publisherEn = t.publisherEn;
+        if (t.editionEn) record.editionEn = t.editionEn;
+        if (t.transliterationSource) record.transliterationSource = t.transliterationSource;
+      }
+    }
+  }
   if (hash(file) !== expectedHash) throw problem('Workbook changed during import. Try again.', 409);
   const templateVersion = sheetName === 'INVOICE' && headerRow === 2 &&
     TEMPLATE_COLUMNS.every(([key], i) => mapping[key] === i + 1) ? 1 : undefined;
@@ -161,8 +196,8 @@ async function saveWorkbook(project) {
     const values = {
       ...record, number: record.number || String(index + 1), sources: [
         record.importedSources,
-        ...record.imageIds.map(id => {
-          const image = project.images.find(item => item.id === id);
+        ...(record.imageIds || []).map(id => {
+          const image = (project.images || []).find(item => item.id === id);
           return image ? `${image.name} [${image.id}]` : '';
         }),
       ].filter(Boolean).join('; '),
@@ -202,6 +237,88 @@ async function saveWorkbook(project) {
       ws.autoFilter = { from: { row: 2, column: 1 }, to: { row: Math.max(lastRow, 2), column: TEMPLATE_COLUMNS.length } };
     }
   }
+  // Ensure and populate the Transliteration sheet
+  let transWs = wb.getWorksheet('Transliteration');
+  if (!transWs) {
+    transWs = wb.addWorksheet('Transliteration');
+  }
+  // Right-to-left matching INVOICE sheet, frozen at row 2
+  transWs.views = [{ rightToLeft: true, state: 'frozen', ySplit: 2 }];
+
+  // Copy column widths and header rows (Row 1 & Row 2) from ws (INVOICE)
+  for (let c = 1; c <= 18; c++) {
+    const colWidth = ws.getColumn(c).width;
+    if (colWidth) transWs.getColumn(c).width = colWidth;
+
+    // Row 1
+    const cell1 = transWs.getRow(1).getCell(c);
+    cell1.style = structuredClone(ws.getRow(1).getCell(c).style);
+    cell1.value = ws.getRow(1).getCell(c).value;
+
+    // Row 2 (Headers)
+    const cell2 = transWs.getRow(2).getCell(c);
+    cell2.style = structuredClone(ws.getRow(2).getCell(c).style);
+    cell2.value = ws.getRow(2).getCell(c).value;
+  }
+  transWs.getRow(1).height = ws.getRow(1).height;
+  transWs.getRow(2).height = ws.getRow(2).height;
+
+  // Clear any existing data rows past row 2
+  transWs.eachRow((row, index) => {
+    if (index > 2) {
+      row.eachCell(cell => { cell.value = null; });
+    }
+  });
+
+  // Populate transliterated rows starting at row 3 (matching INVOICE structure)
+  for (const [index, original] of project.records.entries()) {
+    const record = completeRecord(original);
+    const trans = record.titleEn ? record : { ...record, ...transliterateRecord(record) };
+    const rowNum = index + 3;
+    const row = transWs.getRow(rowNum);
+
+    // Style row from template row 3
+    for (let c = 1; c <= 18; c++) {
+      row.getCell(c).style = structuredClone(ws.getRow(3).getCell(c).style);
+    }
+
+    const price = priceInRials(trans.priceRials || trans.price);
+    const transliteratedValues = [
+      record.number || (index + 1), // Col 1: #
+      trans.lastNameEn || '',        // Col 2: Author Last Name
+      trans.firstNameEn || '',       // Col 3: Author First Name
+      trans.titleEn || '',           // Col 4: Title
+      trans.contributorsEn || '',    // Col 5: Contributors
+      trans.placeEn || '',           // Col 6: Place
+      trans.publisherEn || '',       // Col 7: Publisher
+      trans.printingYear || trans.publicationYear || '', // Col 8: Year
+      trans.editionEn || trans.edition || '', // Col 9: Edition
+      trans.pages || '',             // Col 10: Pages
+      trans.dimensions || '',        // Col 11: Dimensions
+      trans.binding || '',           // Col 12: Binding
+      trans.volume || '',            // Col 13: VOL
+      trans.isbn || '',              // Col 14: ISBN/ISSN
+      trans.isbnSet || '',           // Col 15: ISBN (Set)
+      trans.barcode || '',           // Col 16: HARVARD BARCODE
+      price !== null ? price : '',   // Col 17: Price (Rials)
+      [trans.notes, trans.transliterationSource ? ('[' + trans.transliterationSource + ']') : ''].filter(Boolean).join('\n'), // Col 18: Notes
+    ];
+
+    transliteratedValues.forEach((val, colIdx) => {
+      const colNum = colIdx + 1;
+      const cell = row.getCell(colNum);
+      const isNumeric = [1, 8, 10, 13, 17].includes(colNum) &&
+        /^\d+$/.test(digits(val)) && Number.isSafeInteger(Number(digits(val)));
+      cell.value = isNumeric ? Number(digits(val)) : String(val || '');
+      cell.numFmt = isNumeric ? (colNum === 17 ? '#,##0' : '0') : '@';
+      cell.alignment = { ...cell.alignment, vertical: 'top', wrapText: true, readingOrder: 'rtl', horizontal: 'right' };
+    });
+  }
+
+  transWs.autoFilter = {
+    from: { row: 2, column: 1 },
+    to: { row: Math.max(project.records.length + 2, 2), column: 18 },
+  };
   const buffer = Buffer.from(await wb.xlsx.writeBuffer());
   const temp = path.join(path.dirname(project.workbookPath), `.${randomUUID()}.xlsx.tmp`);
   let backupPath = null;
