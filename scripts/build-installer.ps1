@@ -15,7 +15,7 @@ if (Test-Path -LiteralPath $payload) { throw "Build payload already exists: $pay
 New-Item -ItemType Directory -Path $payload, $cache, $output -Force | Out-Null
 
 function Download([string]$url, [string]$target) {
-    if (!(Test-Path -LiteralPath $target)) { Invoke-WebRequest $url -OutFile $target }
+    if (!(Test-Path -LiteralPath $target)) { Invoke-WebRequest $url -OutFile $target -UseBasicParsing }
 }
 
 $files = @(
@@ -38,7 +38,7 @@ $nodeVersion = '22.23.3'
 $nodeName = "node-v$nodeVersion-win-x64"
 $nodeZip = Join-Path $cache "$nodeName.zip"
 Download "https://nodejs.org/dist/v$nodeVersion/$nodeName.zip" $nodeZip
-$checksums = (Invoke-WebRequest "https://nodejs.org/dist/v$nodeVersion/SHASUMS256.txt").Content
+$checksums = (Invoke-WebRequest "https://nodejs.org/dist/v$nodeVersion/SHASUMS256.txt" -UseBasicParsing).Content
 $expected = ($checksums -split "`n" | Where-Object { $_ -match " $([regex]::Escape($nodeName)).zip\s*$" }) -split '\s+' | Select-Object -First 1
 if (!$expected -or (Get-FileHash -LiteralPath $nodeZip -Algorithm SHA256).Hash -ne $expected) { throw 'Bundled Node archive checksum verification failed.' }
 $nodeFolder = Join-Path $cache $nodeName
@@ -103,7 +103,7 @@ Their LGPL terms apply independently of the application's copyright notice.
 
 $metadata = @{ appVersion = $version; nodeVersion = $nodeVersion; platform = 'win32-x64'; builtAt = (Get-Date).ToUniversalTime().ToString('o'); signed = $false }
 $metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $payload 'release.json') -Encoding UTF8
-& $Compiler '--quiet' "/DPayloadDir=$payload" "/DAppVersion=$version" "/DOutputPath=$output" (Join-Path $PSScriptRoot 'installer.iss')
+& $Compiler '/Q' "/DPayloadDir=$payload" "/DAppVersion=$version" "/DOutputPath=$output" (Join-Path $PSScriptRoot 'installer.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Windows installer compilation failed.' }
 $installer = Join-Path $output "Persian-Books-OCR-V$version-Setup-x64.exe"
 $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
