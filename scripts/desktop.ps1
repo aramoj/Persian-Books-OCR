@@ -4,6 +4,23 @@ Add-Type -AssemblyName System.Drawing
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
 $port = if ($env:PORT) { [int]$env:PORT } else { 3001 }
+if (!$env:PORT) {
+    while ($true) {
+        $probe = New-Object System.Net.Sockets.TcpClient
+        try {
+            $portInUse = $probe.ConnectAsync('127.0.0.1', $port).Wait(500)
+        } catch [System.AggregateException] {
+            if ($_.Exception.InnerException -isnot [System.Net.Sockets.SocketException]) { throw }
+            $portInUse = $false
+        } finally { $probe.Dispose() }
+        if (!$portInUse) { break }
+        $existing = $null
+        try { $existing = Invoke-RestMethod "http://127.0.0.1:$port/api/config" -TimeoutSec 1 } catch { $existing = $null }
+        if ($existing -and $existing.name -eq 'Persian Books-OCR' -and $existing.version -eq $version) { break }
+        $port++
+        if ($port -gt 65535) { throw 'No available local port for Persian Books-OCR.' }
+    }
+}
 $url = "http://127.0.0.1:$port"
 $data = if ($env:INVOICES_DATA_DIR) { $env:INVOICES_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'PersianBooksInvoices\data' }
 $logs = Join-Path (Split-Path -Parent $data) 'logs'
@@ -31,12 +48,17 @@ try {
         $connected = $false
     } finally { $listener.Dispose() }
     if ($connected) {
-        $existing = Invoke-RestMethod "$url/api/config" -TimeoutSec 3
-        if ($existing.name -ne 'Persian Books-OCR' -or $existing.version -ne $version) {
-            throw "Port $port is in use by another app or version. Quit the existing app before starting V$version."
+        $existing = $null
+        try {
+            $existing = Invoke-RestMethod "$url/api/config" -TimeoutSec 3
+        } catch {
+            $existing = $null
         }
-        Open-App
-        return
+        if ($existing -and $existing.name -eq 'Persian Books-OCR' -and $existing.version -eq $version) {
+            Open-App
+            return
+        }
+        throw "Port $port is in use by another application. It was left running. Set PORT to an unused port and relaunch."
     }
     $node = Join-Path $root 'runtime\node.exe'
     if (!(Test-Path -LiteralPath $node)) { throw 'The bundled Node runtime is missing. Reinstall the application.' }

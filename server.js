@@ -228,6 +228,19 @@ app.put('/api/projects/:id/records', route((req, res) => {
   res.json(presented(store.save(project)));
 }));
 
+app.delete('/api/projects/:id/records/:recordId', route((req, res) => {
+  available(req.params.id);
+  const project = store.load(req.params.id);
+  const index = project.records.findIndex(item => item.id === req.params.recordId);
+  if (index === -1) throw excel.problem('Record not found.', 404);
+  project.records.splice(index, 1);
+  for (let i = 0; i < project.records.length; i++) {
+    project.records[i].number = String(i + 1);
+  }
+  project.closedAt = null;
+  res.json(presented(store.save(project)));
+}));
+
 app.post('/api/projects/:id/records/:recordId/lookup', route(async (req, res) => {
   available(req.params.id);
   const project = store.load(req.params.id);

@@ -354,11 +354,22 @@ function editMore(record) {
 async function lookupAllIsbns() {
   if (!project || !project.records.length) return;
   await operation(async () => {
-    message('Cross-referencing all records with Open Library…');
     await saveEdits();
-    project = await api(`/api/projects/${project.id}/lookup-all`, { method: 'POST' });
-    renderProject();
-    message('All records cross-referenced with Open Library and transliterated.');
+    const records = [...project.records];
+    const failed = [];
+    for (const [index, record] of records.entries()) {
+      message(`Looking up book ${index + 1} of ${records.length}…`);
+      try {
+        project = await api(`/api/projects/${project.id}/records/${encodeURIComponent(record.id)}/lookup`, { method: 'POST' });
+        renderProject();
+      } catch (error) {
+        console.error(error);
+        failed.push(index + 1);
+      }
+    }
+    message(failed.length
+      ? `Looked up ${records.length - failed.length} of ${records.length} books. Lookup failed for book ${failed.join(', ')}; try those rows again.`
+      : `Looked up all ${records.length} books.`, failed.length > 0);
   });
 }
 
@@ -411,9 +422,10 @@ function sourceClass(src) {
 let searchSequence = 0;
 let searchTimer = null;
 
-function searchStatus(text, error = false) {
+function searchStatus(text, error = false, loading = false) {
   $('bookSearchStatus').textContent = text;
   $('bookSearchStatus').classList.toggle('error', error);
+  $('bookSearchStatus').classList.toggle('loading', loading);
 }
 
 async function searchBooks() {
@@ -421,17 +433,20 @@ async function searchBooks() {
   const query = $('bookQuery').value.trim();
   const type = $('bookSearchType').value;
   const sequence = ++searchSequence;
+  $('bookResults').replaceChildren();
+  $('bookResults').hidden = true;
+  $('searchBadge').textContent = 0;
   if (query.length < 2) {
-    $('bookResults').hidden = true;
-    $('searchBadge').textContent = 0;
     searchStatus('Type at least 2 characters of a title, author or ISBN.');
     return;
   }
-  searchStatus(`Searching Open Library, Google Books and ketab.ir for “${query}”…`);
+  searchStatus(`Searching Open Library, Google Books and ketab.ir for “${query}”…`, false, true);
   try {
     const response = await api(`/api/books/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(type)}`);
     if (sequence !== searchSequence) return;
     renderSearchResults(response);
+    $('bookQuery').focus();
+    $('bookQuery').select();
   } catch (error) {
     if (sequence !== searchSequence) return;
     $('bookResults').hidden = true;
@@ -524,6 +539,23 @@ async function addSearchResult(result, target, actions) {
   });
 }
 
+async function deleteRecord(record) {
+  const confirmed = window.confirm('Are you sure you want to delete this row? This deletion is permanent.');
+  if (!confirmed) return;
+  await operation(async () => {
+    message('Deleting record…');
+    if (dirty) {
+      await saveEdits();
+    }
+    project = await api(`/api/projects/${project.id}/records/${encodeURIComponent(record.id)}`, {
+      method: 'DELETE'
+    });
+    dirty = false;
+    renderProject();
+    message('Row deleted successfully.');
+  });
+}
+
 function renderTransliteration() {
   $('transBadge').textContent = project.records.length;
   $('transCount').textContent = `Transliteration records (${project.records.length})`;
@@ -583,7 +615,13 @@ function renderTransliteration() {
         message(`Book ${index + 1} cross-referenced with Open Library.`);
       });
     });
-    actCell.append(lookupBtn);
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn-small btn-danger';
+    deleteBtn.textContent = 'Delete';
+    deleteBtn.title = 'Delete this row permanently';
+    deleteBtn.addEventListener('click', () => deleteRecord(record));
+    actCell.append(lookupBtn, deleteBtn);
 
     row.append(numCell, authorCell, titleCell, pubCell, yearCell, pageCell, isbnCell, srcCell, actCell);
     $('transRecords').append(row);
@@ -653,7 +691,15 @@ function renderProject() {
       }
       review.append(details);
     }
-    row.append(images, original, review);
+    const actionCell = document.createElement('td');
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn-small btn-danger';
+    deleteBtn.textContent = 'Delete';
+    deleteBtn.title = 'Delete this row permanently';
+    deleteBtn.addEventListener('click', () => deleteRecord(record));
+    actionCell.append(deleteBtn);
+    row.append(images, original, review, actionCell);
     $('records').append(row);
   }
   renderTransliteration();
@@ -825,7 +871,13 @@ action('useScannedBarcode', useScannedBarcode);
 action('bookSearchForm', searchBooks, 'submit');
 $('bookQuery').addEventListener('input', () => {
   clearTimeout(searchTimer);
-  if ($('bookQuery').value.trim().length >= 3) searchTimer = setTimeout(() => { void searchBooks(); }, 700);
+  searchSequence++;
+  $('bookResults').replaceChildren();
+  $('bookResults').hidden = true;
+  $('searchBadge').textContent = 0;
+  const queryLength = $('bookQuery').value.trim().length;
+  searchStatus(queryLength >= 3 ? 'Search starting…' : 'Type at least 2 characters of a title, author or ISBN.');
+  if (queryLength >= 3) searchTimer = setTimeout(() => { void searchBooks(); }, 700);
 });
 action('bookSearchType', () => { if ($('bookQuery').value.trim().length >= 2) return searchBooks(); }, 'change');
 for (const [index, tab] of TABS.entries()) {

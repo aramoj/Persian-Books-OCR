@@ -1,12 +1,12 @@
-# Persian Books-OCR V0.1.0
+# Persian Books-OCR V0.1.2
 
 A local Windows application for Persian book-image OCR and editable,
 right-to-left Excel workbooks. OCR runs on your computer, not a cloud service.
-V0.1.0 is an early release: always review OCR before exporting.
+V0.1.2 is an early release: always review OCR before exporting.
 
 ## Install the Windows app
 
-Download `Persian-Books-OCR-V0.1.0-Setup-x64.exe` and `SHA256SUMS.txt` from
+Download `Persian-Books-OCR-V0.1.2-Setup-x64.exe` and `SHA256SUMS.txt` from
 [GitHub Releases](https://github.com/aramoj/Persian-Books-OCR/releases).
 Verify the SHA-256 with `Get-FileHash`, run Setup, then start **Persian Books-OCR**
 from the Start menu. Windows 10/11 x64 and a modern browser are required.
@@ -58,6 +58,27 @@ always compare suggestions with the original image, especially dates, ISBN and
 printing information. Confidence is an engine estimate, not measured accuracy.
 Unrecognized fields remain empty; conflicting grouped-image suggestions never
 replace an existing value.
+
+### Troubleshoot OCR not starting
+
+A fresh source checkout does not include `node_modules` or `models` (the
+trained data are intentionally ignored by Git). Running `npm start` alone does
+not install them. Follow the source setup above: `npm ci`, `npm run setup:ocr`,
+then `npm start`, or use `start.bat`. The installer bundles both dependencies
+and models; a separate native Tesseract installation is not required.
+
+Check `/api/config`: `engine.ready: false` means one or both local model files
+are absent, not that an OCR attempt failed. Readiness checks file existence;
+`npm run setup:ocr` also verifies their checksums. A checksum failure must be
+resolved before retrying; do not disable verification.
+
+If models are ready, choose **Process OCR queue** after adding images. Uploading
+alone does not run OCR. Per-image failures appear in the queue and processing
+summary, while **Original OCR** shows recognized text even when no catalog
+fields were extracted. The source server prints errors to its console; the
+installed tray launcher writes timestamped `*-error.log` and `*-output.log`
+files under `%LOCALAPPDATA%\PersianBooksInvoices\logs` (or alongside a custom
+`INVOICES_DATA_DIR`). Keep the exact error when diagnosing a failed image.
 
 ## Workflow
 
@@ -204,6 +225,9 @@ if you want to retain source images and OCR text.
 
 Run `npm test` in a source checkout for extraction, project persistence,
 workbook mapping, append/edit, conflict detection and HTTP workflow checks.
+Run `node --test test\ocr.test.js` for focused OCR readiness, local-worker
+configuration, two-pass preprocessing and worker-cleanup checks. These tests
+stub inference and do not download models or measure recognition accuracy.
 
 Run `npm run verify:sample -- "full path to Book 1.jpg"` to check the actual local
 OCR against the supplied sample's title, full author, first/last names, place,

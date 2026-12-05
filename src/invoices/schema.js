@@ -72,22 +72,24 @@ function priceInRials(value) {
 }
 
 function authorNames(author, catalogName = '') {
-  const catalog = normalized(catalogName || author).trim();
-  const parts = catalog.split(/[،,»]/);
-  if (parts.length < 2 || parts.slice(2).some(part => !/^[\d\s\-–()]+$/.test(part))) {
+  const catalog = normalized(catalogName || author).trim().replace(/^[\s_:\-–—\.]+/g, '');
+  const parts = catalog.split(/[،,»«,:：]/).map(p => p.trim()).filter(Boolean);
+  if (parts.length < 2 || parts.slice(2).some(part => !/^[\d\s\-–()قشم.,]+$/.test(digits(part)))) {
     return { lastName: '', firstName: '' };
   }
   const lastName = parts[0].trim();
   let firstName = parts[1].split(/[؛.]|\s+1[34]\d{2}/)[0].trim();
   const full = normalized(author).trim().replace(/[.]$/, '');
-  if (lastName && full.endsWith(` ${lastName}`)) firstName = full.slice(0, -lastName.length).trim();
+  if (!firstName && lastName && full.endsWith(` ${lastName}`)) firstName = full.slice(0, -lastName.length).trim();
+  const plausible = name => !name || (/^[\u0600-\u06ff\u200c\s]+$/.test(name) && /[\u0600-\u06ff]{2}/.test(name));
+  if (!plausible(lastName) || !plausible(firstName)) return { lastName: '', firstName: '' };
   return { lastName, firstName };
 }
 
 function completeRecord(record) {
   const result = { ...Object.fromEntries(FIELDS.map(([key]) => [key, ''])), ...Object.fromEntries(TRANSLITERATION_FIELDS.map(([key]) => [key, ''])), imageIds: [], warnings: [], ...record };
   if (!result.firstName && !result.lastName) {
-    const catalog = normalized(result.rawText || '').match(/سرشناسه\s*[:：]\s*([^\n]+)/);
+    const catalog = normalized(result.rawText || '').match(/سرشناسه\s*[:：|]?\s*([^\n]*[^\s\n][^\n]*)/);
     Object.assign(result, authorNames(result.author, catalog?.[1]));
   }
   if (!result.priceRials && result.price) result.priceRials = priceInRials(result.price) || '';
@@ -127,12 +129,13 @@ function extractFields(text) {
   const result = Object.fromEntries(FIELDS.map(([key]) => [key, '']));
   const lines = normalized(text).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const labels = [
-    ['title', /عنوان\s*(?:و\s*نام\s*پدیدآور)?\s*[:：]\s*(.+)/],
-    ['author', /سرشناسه\s*[:：]\s*(.+)/],
-    ['publisher', /ناشر\s*[:：]\s*(.+)/],
-    ['subject', /موضوع\s*[:：]\s*(.+)/],
-    ['contributors', /(?:مترجم|ترجمه)\s*[:：]\s*(.+)/],
-    ['pages', /(?:مشخصات\s*ظاهری)\s*[:：]\s*(\d+)/],
+    ['title', /عنوان\s*(?:و\s*نام\s*پدیدآور)?\s*[:：|]\s*(.*[\u0600-\u06ffA-Za-z].*)/],
+    ['title', /(?:عن.ان\s*(?:و|او)?\s*)?نام\s*پدیدآور\s*[:：|]?\s*(.*[\u0600-\u06ffA-Za-z].*)/],
+    ['author', /سرشناسه\s*[:：|]?\s*(.*[\u0600-\u06ffA-Za-z].*)/],
+    ['publisher', /ناشر\s*[:：|]\s*(.+)/],
+    ['subject', /موضوع\s*[:：|+]?\s*(.*[\u0600-\u06ffA-Za-z].*)/],
+    ['contributors', /(?:مترجم|ترجمه)\s*[:：|]\s*(.+)/],
+    ['pages', /(?:مشخصات\s*ظاهری)\s*[:：|]?\s*(\d+)/],
     ['pages', /(?:تعداد\s*صفحه|صفحات)\s*[:：]\s*(\d+)/],
     ['dimensions', /(?:اندازه(?:\s*کتاب)?|قطع)\s*[:：]\s*([\d.]+\s*(?:[×x*]\s*[\d.]+)?)\s*(?:سانتی.?متر|cm)/i],
     ['binding', /(?:نوع\s*جلد|جلد)\s*[:：]\s*(سخت|نرم|شومیز|گالینگور|hardcover|softcover)/i],
@@ -141,15 +144,16 @@ function extractFields(text) {
   for (const line of lines) {
     for (const [key, expression] of labels) {
       const match = line.match(expression);
-      if (match && !result[key]) result[key] = match[1].trim();
+      if (match && !result[key]) result[key] = match[1].trim().replace(/^[\s_:：|\-–—.+]+/, '').trim();
     }
-    const publication = line.match(/مشخصات\s*نشر\s*[:：]\s*(.+)/);
-    if (publication) {
-      const parts = publication[1].match(/^([^:：]+)[:：]\s*([^،,.»]+)[،,.»]\s*(1[34]\d{2})/);
+    const publication = line.match(/مشخصات\s*نشر\s*[:：|]?\s*(.+)/);
+    const publicationYear = line.match(/(?<!\d)1[34]\d{2}(?!\d)/);
+    if (publication && publicationYear && (!result.publicationYear || /[A-Za-z]/.test(result.publisher))) {
+      const parts = publication[1].replace(/^[\s_:\-–—.|]+/, '').match(/^([^:：]+)[:：]\s*([^،,.»:：]+)/);
       if (parts) {
-        result.place = parts[1].trim();
-        result.publisher = parts[2].trim();
-        result.publicationYear = parts[3];
+        result.place = parts[1].trim().replace(/^[\s_:\-–—.*؛;|]+/g, '');
+        result.publisher = parts[2].replace(/\s*\d+\s*$/, '').trim();
+        result.publicationYear = publicationYear[0];
       }
     }
     if (/چاپ\s*(?:اول|دوم|سوم|چهارم|پنجم|ششم|هفتم|هشتم|نهم|دهم|یازدهم|دوازدهم|سیزدهم|چهاردهم|پانزدهم|شانزدهم|هفدهم|هجدهم|نوزدهم|بیستم|\d+)/.test(line)) {
@@ -175,15 +179,23 @@ function extractFields(text) {
   if (/[/|]/.test(result.title)) {
     const [title, responsibility] = result.title.split(/[/|]/);
     result.title = title.trim();
-    if (responsibility) result.author = responsibility.split(/[.؛]/)[0].trim();
+    if (responsibility) {
+      result.author = responsibility.split(/[.؛!;]|\s+به\s+(?:اهتمام|کوشش)|\s+ترجمه/)[0]
+        .replace(/^\s*(?:نویسنده|نوشته|سروده|تالیف|تألیف|گردآورنده)\s*/, '').trim();
+    }
   }
+  result.title = result.title.split(/\s*؛\s*(?=به\s+(?:کوشش|اهتمام)|ترجمه|گردآوری|تصحیح)/)[0].replace(/^[\s_:：|\-–—.]+/, '').trim();
   const candidates = lines.flatMap(line => line.match(/(?<!\d)97[89](?:[\s-]*\d){10}(?!\d)/g) || []);
   const tenDigit = lines.filter(line => /شاب[کك]|ISBN/i.test(line))
     .flatMap(line => line.match(/(?<!\d)(?:\d[-\s]*){9}[\dX](?!\d)/g) || []);
   const isbn = [...candidates, ...tenDigit].map(s => s.trim()).find(validIsbn);
   if (isbn) result.isbn = isbn.replace(/\s/g, '');
-  const catalog = lines.map(line => line.match(/سرشناسه\s*[:：]\s*(.+)/)).find(Boolean);
+  const catalog = lines.map(line => line.match(/سرشناسه\s*[:：|]?\s*(.*[\u0600-\u06ff].*)/)).find(Boolean);
   Object.assign(result, authorNames(result.author, catalog?.[1]));
+  if (catalog && result.author === catalog[1].trim().replace(/^[\s_:：|\-–—.+]+/, '').trim()
+    && result.firstName && result.lastName) {
+    result.author = `${result.firstName} ${result.lastName}`;
+  }
   result.priceRials = priceInRials(result.price) || '';
   return result;
 }

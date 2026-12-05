@@ -102,6 +102,35 @@ test('handles OCR separators, no hallucinated missing fields', () => {
   assert.equal(schema.extractFields('دفتر: 0466264836').isbn, '');
 });
 
+test('tolerates rotated-photo OCR label noise: missing colons, pipes, bidi-moved years', () => {
+  const fields = schema.extractFields([
+    '۱ ۰۱۳۷۸ - ۱ \u200fسرشناسه زرین‌کوب: عبدالحسین؛\u200e',
+    'لصه‌ها/ نوبسنده  : \u200fعنران او نام پدیدآور\u200e',
+    '۳ \u200fنام پدیدآور : خلاصه‌ها / نویسنده عبدالحسین زرین‌کوب! به اهتمام محمدرضا روزبهانی\u200e',
+    '\u200e.۱۴۰۵ \u200fمشخصات نشر | تهران: افراز\u200e',
+    '۱۴ \u200fموضوع : _ داستان‌های فارسی -- قرن\u200e',
+  ].join('\n'));
+  assert.equal(fields.title, 'خلاصه‌ها');
+  assert.equal(fields.author, 'عبدالحسین زرین‌کوب');
+  assert.equal(fields.lastName, 'زرین‌کوب');
+  assert.equal(fields.firstName, 'عبدالحسین');
+  assert.equal(fields.place, 'تهران');
+  assert.equal(fields.publisher, 'افراز');
+  assert.equal(fields.publicationYear, '1405');
+  assert.equal(fields.subject, 'داستان‌های فارسی -- قرن');
+  assert.equal(schema.extractFields('سرشناسه زرین‌کوب: عبدالحسین؛ ;').author, 'عبدالحسین زرین‌کوب');
+  const noisy = schema.extractFields([
+    'سرشناسه + gle), غلامرضاء 1343 -',
+    'عنوان و نام پدیدآور | آثار درویش محمد طبسی؛ به کوشش ایرج افشار.',
+    'مشخصات نشر *تهران: انتشارات دکتر محمود افشار, 1305.',
+  ].join('\n'));
+  assert.equal(noisy.lastName, '');
+  assert.equal(noisy.firstName, '');
+  assert.equal(noisy.title, 'آثار درویش محمد طبسی');
+  assert.equal(noisy.place, 'تهران');
+  assert.equal(noisy.publisher, 'انتشارات دکتر محمود افشار');
+});
+
 test('splits catalog names without guessing compound surnames or given names', () => {
   const fields = schema.extractFields([
     'سرشناسه: مفیدی نصر آبادی، بهزاد',
@@ -214,7 +243,7 @@ test('creates a Persian workbook, edits rows, appends without duplication and cr
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(project.workbookPath);
   const ws = wb.getWorksheet('INVOICE');
-  assert.deepEqual(wb.worksheets.map(sheet => sheet.name), ['INVOICE']);
+  assert.deepEqual(wb.worksheets.map(sheet => sheet.name), ['INVOICE', 'Transliteration']);
   assert.equal(ws.views[0].rightToLeft, true);
   assert.equal(ws.views[0].ySplit, 2);
   assert.equal(ws.getCell(3, project.mapping.publisher).value, 'مروارید');
@@ -314,6 +343,35 @@ test('refuses overwrites or external workbook changes without changing original 
   assert.deepEqual(fs.readFileSync(project.workbookPath), before);
   fs.appendFileSync(project.workbookPath, 'external change');
   await assert.rejects(excel.saveWorkbook(project), /outside/);
+});
+
+test('deletes a record, returns 404 for unknown records, renumbers and persists', async () => {
+  const project = newProject('delete-record.xlsx');
+  project.records = [1, 2, 3].map((number) => ({ ...schema.blankRecord(), number: String(number) }));
+  store.save(project);
+  const listener = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => listener.once('listening', resolve));
+  try {
+    const base = `http://127.0.0.1:${listener.address().port}`;
+    const config = await (await fetch(base + '/api/config')).json();
+    const deleted = await fetch(`${base}/api/projects/${project.id}/records/${project.records[1].id}`, {
+      method: 'DELETE', headers: { 'X-App-Token': config.token },
+    });
+    assert.equal(deleted.status, 200);
+    const result = await deleted.json();
+    assert.equal(result.records.some(record => record.id === project.records[1].id), false);
+    assert.deepEqual(result.records.map(record => record.number), ['1', '2']);
+    const missing = await fetch(`${base}/api/projects/${project.id}/records/not-a-record`, {
+      method: 'DELETE', headers: { 'X-App-Token': config.token },
+    });
+    assert.equal(missing.status, 404);
+    const reloaded = store.load(project.id);
+    assert.equal(reloaded.records.length, 2);
+    assert.deepEqual(reloaded.records.map(record => record.number), ['1', '2']);
+    assert.equal(reloaded.records.some(record => record.id === project.records[1].id), false);
+  } finally {
+    await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+  }
 });
 
 test('HTTP workflow: create, multi-upload/group, edit, save-close, reopen and append', async () => {

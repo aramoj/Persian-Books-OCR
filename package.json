@@ -1,6 +1,6 @@
 {
   "name": "persian-books-ocr",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Local Persian book image OCR, persistent projects and Excel workbooks",
   "private": true,
   "license": "UNLICENSED",
