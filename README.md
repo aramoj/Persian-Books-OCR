@@ -1,12 +1,12 @@
-# Persian Books-OCR V0.1.2
+# Persian Books-OCR V0.1.3
 
 A local Windows application for Persian book-image OCR and editable,
 right-to-left Excel workbooks. OCR runs on your computer, not a cloud service.
-V0.1.2 is an early release: always review OCR before exporting.
+V0.1.3 is an early release: always review OCR before exporting.
 
 ## Install the Windows app
 
-Download `Persian-Books-OCR-V0.1.2-Setup-x64.exe` and `SHA256SUMS.txt` from
+Download `Persian-Books-OCR-V0.1.3-Setup-x64.exe` and `SHA256SUMS.txt` from
 [GitHub Releases](https://github.com/aramoj/Persian-Books-OCR/releases).
 Verify the SHA-256 with `Get-FileHash`, run Setup, then start **Persian Books-OCR**
 from the Start menu. Windows 10/11 x64 and a modern browser are required.

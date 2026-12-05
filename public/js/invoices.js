@@ -421,11 +421,31 @@ function sourceClass(src) {
 
 let searchSequence = 0;
 let searchTimer = null;
+const SEARCH_IDLE_DELAY_MS = 10000;
 
 function searchStatus(text, error = false, loading = false) {
   $('bookSearchStatus').textContent = text;
   $('bookSearchStatus').classList.toggle('error', error);
   $('bookSearchStatus').classList.toggle('loading', loading);
+}
+
+function selectSearchQuery() {
+  $('bookQuery').focus();
+  $('bookQuery').select();
+}
+
+function scheduleBookSearch() {
+  clearTimeout(searchTimer);
+  searchSequence++;
+  $('bookResults').replaceChildren();
+  $('bookResults').hidden = true;
+  $('searchBadge').textContent = 0;
+  if ($('bookQuery').value.trim().length < 2) {
+    searchStatus('Type at least 2 characters of a title, author or ISBN.');
+    return;
+  }
+  searchStatus('Search starts after 10 seconds without changes. Press Enter or Search to run now.');
+  searchTimer = setTimeout(() => { void searchBooks(); }, SEARCH_IDLE_DELAY_MS);
 }
 
 async function searchBooks() {
@@ -445,8 +465,7 @@ async function searchBooks() {
     const response = await api(`/api/books/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(type)}`);
     if (sequence !== searchSequence) return;
     renderSearchResults(response);
-    $('bookQuery').focus();
-    $('bookQuery').select();
+    selectSearchQuery();
   } catch (error) {
     if (sequence !== searchSequence) return;
     $('bookResults').hidden = true;
@@ -499,7 +518,9 @@ function renderSearchResults({ results, sources, type }) {
       button.className = 'btn-small';
       button.textContent = label;
       button.addEventListener('click', () => {
-        addSearchResult(result, target, actions).catch(error => { console.error(error); message(error.message, true); });
+        addSearchResult(result, target, actions)
+          .catch(error => { console.error(error); message(error.message, true); })
+          .finally(selectSearchQuery);
       });
       actions.append(button);
     }
@@ -869,17 +890,8 @@ action('lookupAllBtn', lookupAllIsbns);
 action('lookupAllTransBtn', lookupAllIsbns);
 action('useScannedBarcode', useScannedBarcode);
 action('bookSearchForm', searchBooks, 'submit');
-$('bookQuery').addEventListener('input', () => {
-  clearTimeout(searchTimer);
-  searchSequence++;
-  $('bookResults').replaceChildren();
-  $('bookResults').hidden = true;
-  $('searchBadge').textContent = 0;
-  const queryLength = $('bookQuery').value.trim().length;
-  searchStatus(queryLength >= 3 ? 'Search starting…' : 'Type at least 2 characters of a title, author or ISBN.');
-  if (queryLength >= 3) searchTimer = setTimeout(() => { void searchBooks(); }, 700);
-});
-action('bookSearchType', () => { if ($('bookQuery').value.trim().length >= 2) return searchBooks(); }, 'change');
+$('bookQuery').addEventListener('input', scheduleBookSearch);
+action('bookSearchType', scheduleBookSearch, 'change');
 for (const [index, tab] of TABS.entries()) {
   const el = $(`${tab}Tab`);
   if (!el) continue;

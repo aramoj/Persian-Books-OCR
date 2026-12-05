@@ -1,4 +1,4 @@
-Persian Books-OCR V0.1.2 - Windows x64
+Persian Books-OCR V0.1.3 - Windows x64
 
 Requires Windows 10/11 x64, Windows PowerShell 5.1, Windows Script Host and a
 modern browser (Edge/Chrome recommended). Node.js, all app dependencies and
@@ -22,7 +22,7 @@ Uninstallation removes application files, NOT your records, images, logs or
 workbooks. Back up your data and workbooks together. Never expose port 3001
 to other computers. This app is local-only, not a multi-user web service.
 
-V0.1.2 is an early release. OCR is fallible: review all fields before saving.
+V0.1.3 is an early release. OCR is fallible: review all fields before saving.
 Only plain value-only .xlsx workbooks are supported. Keep an original copy.
 No publisher code-signing certificate is configured; Windows SmartScreen may
 warn about an unknown publisher. Verify the official download and SHA-256.
